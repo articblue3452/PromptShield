@@ -75,3 +75,15 @@ class ProvenanceRegistry:
 
     def count(self):
         return len(self._records)
+
+    def verify_integrity(self, content_id: str) -> bool:
+        record = self.get(content_id)
+
+        if record is None:
+            return False
+
+        current_hash = sha256(
+            record.content.encode("utf-8")
+        ).hexdigest()
+
+        return current_hash == record.content_hash

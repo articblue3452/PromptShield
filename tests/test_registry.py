@@ -37,3 +37,15 @@ print("\nTotal records:", registry.count())
 
 print("\nRetrieved web content:")
 print(registry.get(web_record.content_id))
+
+print("\nIntegrity verification:")
+
+print(
+    "System content:",
+    registry.verify_integrity(system_record.content_id)
+)
+
+print(
+    "Web content:",
+    registry.verify_integrity(web_record.content_id)
+)
