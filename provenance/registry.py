@@ -87,3 +87,17 @@ class ProvenanceRegistry:
         ).hexdigest()
 
         return current_hash == record.content_hash
+
+    def verify_record(self, record: ContentRecord) -> bool:
+        if not isinstance(record, ContentRecord):
+            return False
+
+        stored_record = self._records.get(record.content_id)
+
+        if stored_record is None:
+            return False
+
+        if stored_record != record:
+            return False
+
+        return self.verify_integrity(record.content_id)

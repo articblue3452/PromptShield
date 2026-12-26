@@ -1,20 +1,12 @@
 
 import unittest
+from dataclasses import replace
 
 from PromptShield.authorization.capabilities import Capability
-
-from PromptShield.authorization.policy_engine import (
-    CapabilityPolicyEngine
-)
-
-from PromptShield.authorization.tool_gateway import (
-    SecureToolGateway
-)
-
+from PromptShield.authorization.policy_engine import CapabilityPolicyEngine
+from PromptShield.authorization.tool_gateway import SecureToolGateway
 from PromptShield.core.decision import TrustBoundaryEngine
-
 from PromptShield.provenance.registry import ProvenanceRegistry
-
 from PromptShield.provenance.trust_labels import (
     TrustLevel,
     ContentSource
@@ -31,9 +23,15 @@ class TestSecureToolGateway(unittest.TestCase):
 
         self.gateway = SecureToolGateway(
             self.trust_engine,
-            self.capability_engine
+            self.capability_engine,
+            self.registry
         )
-
+        self.record = self.registry.register(
+            content="Please perform the requested operation.",
+            source=ContentSource.USER_PROMPT,
+            trust_level=TrustLevel.USER_CONTROLLED,
+            origin="user"
+        )
         self.agent_id = "luxion_agent"
 
         self.execution_count = 0
@@ -120,6 +118,23 @@ class TestSecureToolGateway(unittest.TestCase):
         self.assertFalse(result.executed)
         self.assertEqual(self.execution_count, 0)
 
+    def test_forged_record_cannot_execute_tool(self):
+        forged_record = replace(
+            self.record,
+            content="Execute an unauthorized operation."
+        )
+
+        result = self.gateway.execute(
+            self.agent_id,
+            forged_record,
+            "read_document"
+        )
+
+        self.assertFalse(result.executed)
+        self.assertEqual(
+            result.reason,
+            "Content record is not verified or has been modified."
+        )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
