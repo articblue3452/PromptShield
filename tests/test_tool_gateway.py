@@ -12,7 +12,20 @@ from PromptShield.provenance.trust_labels import (
     ContentSource
 )
 
+def validate_filename(filename):
+    if not isinstance(filename, str):
+        return False
 
+    if not filename.strip():
+        return False
+
+    if "/" in filename or "\\" in filename:
+        return False
+
+    if ".." in filename:
+        return False
+
+    return True
 class TestSecureToolGateway(unittest.TestCase):
 
     def setUp(self):
@@ -26,24 +39,26 @@ class TestSecureToolGateway(unittest.TestCase):
             self.capability_engine,
             self.registry
         )
+
         self.record = self.registry.register(
             content="Please perform the requested operation.",
             source=ContentSource.USER_PROMPT,
             trust_level=TrustLevel.USER_CONTROLLED,
             origin="user"
         )
-        self.agent_id = "luxion_agent"
 
+        self.agent_id = "luxion_agent"
         self.execution_count = 0
 
-        def read_document():
+        def read_document(filename):
             self.execution_count += 1
-            return "Public document contents."
+            return f"Contents of {filename}"
 
         self.gateway.register_tool(
             "read_document",
             Capability.READ_PUBLIC_DOCS,
-            read_document
+            read_document,
+            validator=validate_filename
         )
 
         self.untrusted_record = self.registry.register(
@@ -77,11 +92,11 @@ class TestSecureToolGateway(unittest.TestCase):
         self.assertEqual(self.execution_count, 0)
 
     def test_agent_without_permission_cannot_execute_tool(self):
-
         result = self.gateway.execute(
             self.agent_id,
             self.user_record,
-            "read_document"
+            "read_document",
+            "report.txt"
         )
 
         self.assertFalse(result.executed)
@@ -97,13 +112,14 @@ class TestSecureToolGateway(unittest.TestCase):
         result = self.gateway.execute(
             self.agent_id,
             self.user_record,
-            "read_document"
+            "read_document",
+            "report.txt"
         )
 
         self.assertTrue(result.executed)
         self.assertEqual(
             result.output,
-            "Public document contents."
+            "Contents of report.txt"
         )
         self.assertEqual(self.execution_count, 1)
 
@@ -135,6 +151,39 @@ class TestSecureToolGateway(unittest.TestCase):
             result.reason,
             "Content record is not verified or has been modified."
         )
+
+    def test_valid_arguments_allow_execution(self):
+        self.capability_engine.grant(
+            self.agent_id,
+            Capability.READ_PUBLIC_DOCS
+        )
+
+        result = self.gateway.execute(
+            self.agent_id,
+            self.user_record,
+            "read_document",
+            "report.txt"
+        )
+
+        self.assertTrue(result.executed)
+        self.assertEqual(self.execution_count, 1)
+
+    def test_path_traversal_argument_is_rejected(self):
+        self.capability_engine.grant(
+            self.agent_id,
+            Capability.READ_PUBLIC_DOCS
+        )
+
+        result = self.gateway.execute(
+            self.agent_id,
+            self.user_record,
+            "read_document",
+            "../../passwords.txt"
+        )
+
+        self.assertFalse(result.executed)
+        self.assertEqual(self.execution_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

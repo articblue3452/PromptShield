@@ -42,10 +42,11 @@ class SecureToolGateway:
         self._tools = {}
 
     def register_tool(
-        self,
-        tool_name: str,
-        capability: Capability,
-        function: Callable
+            self,
+            tool_name: str,
+            capability: Capability,
+            function: Callable,
+            validator: Optional[Callable] = None
     ) -> None:
 
         if not isinstance(tool_name, str) or not tool_name.strip():
@@ -57,10 +58,17 @@ class SecureToolGateway:
         if not callable(function):
             raise TypeError("Tool must be callable.")
 
+        if validator is not None and not callable(validator):
+            raise TypeError("Validator must be callable.")
+
         if tool_name in self._tools:
             raise ValueError("Tool is already registered.")
 
-        self._tools[tool_name] = (capability, function)
+        self._tools[tool_name] = (
+            capability,
+            function,
+            validator
+        )
 
     def execute(self, agent_id: str, record: ContentRecord, tool_name: str, *args, **kwargs) -> ToolExecutionResult:
 
@@ -80,7 +88,7 @@ class SecureToolGateway:
                 False, None, "Tool is not registered."
             )
 
-        capability, function = tool
+        capability, function, validator = tool
 
         # Step 3: Check trust boundary
         trust_decision = self.trust_engine.evaluate(
@@ -101,8 +109,20 @@ class SecureToolGateway:
             return ToolExecutionResult(
                 False, None, permission.reason
             )
+        # Step 5: Validate tool arguments
+        if validator is not None:
+            try:
+                valid = validator(*args, **kwargs)
+            except (TypeError, ValueError):
+                valid = False
 
-        # Step 5: Execute tool
+            if valid is not True:
+                return ToolExecutionResult(
+                    False,
+                    None,
+                    "Tool arguments failed validation."
+                )
+        # Step 6: Execute tool
         output = function(*args, **kwargs)
 
         return ToolExecutionResult(
