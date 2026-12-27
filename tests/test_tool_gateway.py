@@ -11,7 +11,10 @@ from PromptShield.provenance.trust_labels import (
     TrustLevel,
     ContentSource
 )
-
+from PromptShield.monitoring.audit_logger import (
+    AuditLogger,
+    AuditStatus
+)
 def validate_filename(filename):
     if not isinstance(filename, str):
         return False
@@ -30,6 +33,7 @@ class TestSecureToolGateway(unittest.TestCase):
 
     def setUp(self):
         self.registry = ProvenanceRegistry()
+        self.audit_logger = AuditLogger()
 
         self.trust_engine = TrustBoundaryEngine()
         self.capability_engine = CapabilityPolicyEngine()
@@ -37,7 +41,8 @@ class TestSecureToolGateway(unittest.TestCase):
         self.gateway = SecureToolGateway(
             self.trust_engine,
             self.capability_engine,
-            self.registry
+            self.registry,
+            self.audit_logger
         )
 
         self.record = self.registry.register(
@@ -184,6 +189,68 @@ class TestSecureToolGateway(unittest.TestCase):
         self.assertFalse(result.executed)
         self.assertEqual(self.execution_count, 0)
 
+    def test_successful_execution_is_logged(self):
+        self.capability_engine.grant(
+            self.agent_id,
+            Capability.READ_PUBLIC_DOCS
+        )
 
+        result = self.gateway.execute(
+            self.agent_id,
+            self.user_record,
+            "read_document",
+            "report.txt"
+        )
+
+        events = self.audit_logger.get_events()
+
+        self.assertTrue(result.executed)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].status, AuditStatus.ALLOWED)
+        self.assertEqual(events[0].tool_name, "read_document")
+
+    def test_denied_execution_is_logged(self):
+        result = self.gateway.execute(
+            self.agent_id,
+            self.user_record,
+            "read_document",
+            "report.txt"
+        )
+
+        events = self.audit_logger.get_events()
+
+        self.assertFalse(result.executed)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].status, AuditStatus.DENIED)
+
+    def test_tool_exception_is_logged(self):
+        def failing_tool(filename):
+            raise RuntimeError("Simulated tool failure")
+
+        self.gateway.register_tool(
+            "failing_tool",
+            Capability.READ_PUBLIC_DOCS,
+            failing_tool,
+            validator=validate_filename
+        )
+
+        self.capability_engine.grant(
+            self.agent_id,
+            Capability.READ_PUBLIC_DOCS
+        )
+
+        result = self.gateway.execute(
+            self.agent_id,
+            self.user_record,
+            "failing_tool",
+            "report.txt"
+        )
+
+        events = self.audit_logger.get_events()
+
+        self.assertFalse(result.executed)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].status, AuditStatus.ERROR)
+    
 if __name__ == "__main__":
     unittest.main(verbosity=2)

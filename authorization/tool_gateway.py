@@ -20,6 +20,11 @@ from PromptShield.provenance.registry import (
     ProvenanceRegistry
 )
 
+from PromptShield.monitoring.audit_logger import (
+    AuditLogger,
+    AuditStatus
+)
+
 
 @dataclass(frozen=True)
 class ToolExecutionResult:
@@ -34,11 +39,13 @@ class SecureToolGateway:
             self,
             trust_engine: TrustBoundaryEngine,
             capability_engine: CapabilityPolicyEngine,
-            registry: ProvenanceRegistry
+            registry: ProvenanceRegistry,
+            audit_logger: AuditLogger
     ):
         self.trust_engine = trust_engine
         self.capability_engine = capability_engine
         self.registry = registry
+        self.audit_logger = audit_logger
         self._tools = {}
 
     def register_tool(
@@ -70,61 +77,134 @@ class SecureToolGateway:
             validator
         )
 
-    def execute(self, agent_id: str, record: ContentRecord, tool_name: str, *args, **kwargs) -> ToolExecutionResult:
+    def _finish_request(
+            self,
+            agent_id: str,
+            record: ContentRecord,
+            tool_name: str,
+            status: AuditStatus,
+            reason: str,
+            output=None
+    ) -> ToolExecutionResult:
 
-        # Step 1: Verify content provenance
+        self.audit_logger.log_event(
+            agent_id=agent_id,
+            tool_name=tool_name,
+            content_id=getattr(record, "content_id", "unknown"),
+            status=status,
+            reason=reason
+        )
+
+        return ToolExecutionResult(
+            status == AuditStatus.ALLOWED,
+            output,
+            reason
+        )
+
+    def execute(
+            self,
+            agent_id: str,
+            record: ContentRecord,
+            tool_name: str,
+            *args,
+            **kwargs
+    ) -> ToolExecutionResult:
+
+        # 1. Verify provenance
         if not self.registry.verify_record(record):
-            return ToolExecutionResult(
-                False,
-                None,
+            return self._finish_request(
+                agent_id,
+                record,
+                tool_name,
+                AuditStatus.DENIED,
                 "Content record is not verified or has been modified."
             )
 
-        # Step 2: Find registered tool
+        # 2. Find the registered tool
         tool = self._tools.get(tool_name)
 
         if tool is None:
-            return ToolExecutionResult(
-                False, None, "Tool is not registered."
+            return self._finish_request(
+                agent_id,
+                record,
+                tool_name,
+                AuditStatus.DENIED,
+                "Tool is not registered."
             )
 
         capability, function, validator = tool
 
-        # Step 3: Check trust boundary
+        # 3. Check trust boundary
         trust_decision = self.trust_engine.evaluate(
-            record, Operation.REQUEST_TOOL_EXECUTION
+            record,
+            Operation.REQUEST_TOOL_EXECUTION
         )
 
         if trust_decision.status != DecisionStatus.ALLOW:
-            return ToolExecutionResult(
-                False, None, trust_decision.reason
+            return self._finish_request(
+                agent_id,
+                record,
+                tool_name,
+                AuditStatus.DENIED,
+                trust_decision.reason
             )
 
-        # Step 4: Check agent capability
+        # 4. Check agent capability
         permission = self.capability_engine.authorize(
-            agent_id, capability
+            agent_id,
+            capability
         )
 
         if permission.status != AuthorizationStatus.ALLOW:
-            return ToolExecutionResult(
-                False, None, permission.reason
+            return self._finish_request(
+                agent_id,
+                record,
+                tool_name,
+                AuditStatus.DENIED,
+                permission.reason
             )
-        # Step 5: Validate tool arguments
+
+        # 5. Validate arguments
         if validator is not None:
             try:
                 valid = validator(*args, **kwargs)
-            except (TypeError, ValueError):
-                valid = False
+            except Exception as error:
+                return self._finish_request(
+                    agent_id,
+                    record,
+                    tool_name,
+                    AuditStatus.ERROR,
+                    f"Argument validator failed: {type(error).__name__}"
+                )
 
             if valid is not True:
-                return ToolExecutionResult(
-                    False,
-                    None,
+                return self._finish_request(
+                    agent_id,
+                    record,
+                    tool_name,
+                    AuditStatus.DENIED,
                     "Tool arguments failed validation."
                 )
-        # Step 6: Execute tool
-        output = function(*args, **kwargs)
 
-        return ToolExecutionResult(
-            True, output, "Tool executed successfully."
+        # 6. Execute tool
+        try:
+            output = function(*args, **kwargs)
+
+        except Exception as error:
+            return self._finish_request(
+                agent_id,
+                record,
+                tool_name,
+                AuditStatus.ERROR,
+                f"Tool execution failed: {type(error).__name__}"
+            )
+
+        # 7. Record successful execution
+        return self._finish_request(
+            agent_id,
+            record,
+            tool_name,
+            AuditStatus.ALLOWED,
+            "Tool executed successfully.",
+            output
         )
