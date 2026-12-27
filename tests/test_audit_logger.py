@@ -1,7 +1,8 @@
 
 import unittest
 import json
-
+import tempfile
+from pathlib import Path
 from PromptShield.monitoring.audit_logger import (
     AuditLogger,
     AuditStatus
@@ -11,7 +12,14 @@ from PromptShield.monitoring.audit_logger import (
 class TestAuditLogger(unittest.TestCase):
 
     def setUp(self):
-        self.logger = AuditLogger()
+        self.temp_dir = tempfile.TemporaryDirectory()
+
+        self.logger = AuditLogger(
+            storage_path=Path(self.temp_dir.name) / "test_audit.jsonl"
+        )
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
 
     def test_log_allowed_event(self):
         event = self.logger.log_event(
@@ -79,6 +87,33 @@ class TestAuditLogger(unittest.TestCase):
                 "allowed",
                 "Approved."
             )
+
+    def test_events_survive_logger_restart(self):
+        # 1. Save an event using the first logger.
+        original_event = self.logger.log_event(
+            agent_id="agent_1",
+            tool_name="read_document",
+            content_id="content_123",
+            status=AuditStatus.ALLOWED,
+            reason="Tool executed successfully."
+        )
+
+        # 2. Remember the storage location.
+        storage_path = self.logger.storage_path
+
+        # 3. Simulate a restart by creating a new logger.
+        del self.logger
+
+        new_logger = AuditLogger(storage_path=storage_path)
+
+        # 4. Verify that the previous event was recovered.
+        events = new_logger.get_events()
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_id, original_event.event_id)
+        self.assertEqual(events[0].agent_id, "agent_1")
+        self.assertEqual(events[0].tool_name, "read_document")
+        self.assertEqual(events[0].status, AuditStatus.ALLOWED)
 
 
 if __name__ == "__main__":

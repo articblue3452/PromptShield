@@ -1,6 +1,8 @@
 
 import unittest
 from dataclasses import replace
+import tempfile
+from pathlib import Path
 
 from PromptShield.authorization.capabilities import Capability
 from PromptShield.authorization.policy_engine import CapabilityPolicyEngine
@@ -32,11 +34,15 @@ def validate_filename(filename):
 class TestSecureToolGateway(unittest.TestCase):
 
     def setUp(self):
-        self.registry = ProvenanceRegistry()
-        self.audit_logger = AuditLogger()
+        self.temp_dir = tempfile.TemporaryDirectory()
 
         self.trust_engine = TrustBoundaryEngine()
         self.capability_engine = CapabilityPolicyEngine()
+        self.registry = ProvenanceRegistry()
+
+        self.audit_logger = AuditLogger(
+            storage_path=Path(self.temp_dir.name) / "test_audit.jsonl"
+        )
 
         self.gateway = SecureToolGateway(
             self.trust_engine,
@@ -44,6 +50,8 @@ class TestSecureToolGateway(unittest.TestCase):
             self.registry,
             self.audit_logger
         )
+
+        # Keep the rest of your existing setUp() code here.
 
         self.record = self.registry.register(
             content="Please perform the requested operation.",
@@ -251,6 +259,8 @@ class TestSecureToolGateway(unittest.TestCase):
         self.assertFalse(result.executed)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].status, AuditStatus.ERROR)
-    
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
 if __name__ == "__main__":
     unittest.main(verbosity=2)
