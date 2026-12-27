@@ -33,6 +33,79 @@ class TestAuditLogger(unittest.TestCase):
         self.assertEqual(event.status, AuditStatus.ALLOWED)
         self.assertEqual(self.logger.count_events(), 1)
 
+    def test_detect_modified_event(self):
+        self.logger.log_event(
+            "agent_1",
+            "read_document",
+            "content_1",
+            AuditStatus.ALLOWED,
+            "Original reason"
+        )
+
+        # Read the saved audit record.
+        path = self.logger.storage_path
+
+        with path.open("r", encoding="utf-8") as file:
+            data = json.loads(file.readline())
+
+        # Modify the reason without updating the hash.
+        data["reason"] = "Modified reason"
+
+        with path.open("w", encoding="utf-8") as file:
+            file.write(json.dumps(data) + "\n")
+
+        # A new logger should detect the modification.
+        with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+            AuditLogger(storage_path=path)
+
+    def test_detect_deleted_event(self):
+        for i in range(3):
+            self.logger.log_event(
+                "agent_1",
+                "read_document",
+                f"content_{i}",
+                AuditStatus.ALLOWED,
+                f"Event {i}"
+            )
+
+        path = self.logger.storage_path
+
+        with path.open("r", encoding="utf-8") as file:
+            lines = file.readlines()
+
+        # Delete the second event.
+        del lines[1]
+
+        with path.open("w", encoding="utf-8") as file:
+            file.writelines(lines)
+
+        with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+            AuditLogger(storage_path=path)
+
+    def test_detect_reordered_events(self):
+        for i in range(3):
+            self.logger.log_event(
+                "agent_1",
+                "read_document",
+                f"content_{i}",
+                AuditStatus.ALLOWED,
+                f"Event {i}"
+            )
+
+        path = self.logger.storage_path
+
+        with path.open("r", encoding="utf-8") as file:
+            lines = file.readlines()
+
+        # Swap the first and second events.
+        lines[0], lines[1] = lines[1], lines[0]
+
+        with path.open("w", encoding="utf-8") as file:
+            file.writelines(lines)
+
+        with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+            AuditLogger(storage_path=path)
+
     def test_log_denied_event(self):
         event = self.logger.log_event(
             "luxion_agent",
