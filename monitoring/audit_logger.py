@@ -7,14 +7,19 @@ from pathlib import Path
 from hashlib import sha256
 import json
 
+from PromptShield.monitoring.audit_integrity import (
+    create_hmac,
+    verify_hmac
+)
+
 
 GENESIS_HASH = "GENESIS"
-
 
 class AuditStatus(Enum):
     ALLOWED = "allowed"
     DENIED = "denied"
     ERROR = "error"
+
 
 
 @dataclass(frozen=True)
@@ -28,11 +33,20 @@ class AuditEvent:
     reason: str
     previous_hash: str
     event_hash: str
+    hmac: str
 
 
 class AuditLogger:
 
-    def __init__(self, storage_path="audit_logs/audit_chain.jsonl"):
+    def __init__(
+        self,
+        secret_key: bytes,
+        storage_path="audit_logs/audit_hmac_chain.jsonl"
+    ):
+        if not isinstance(secret_key, bytes) or len(secret_key) < 32:
+            raise ValueError("Secret key must contain at least 32 bytes.")
+
+        self.secret_key = secret_key
         self.storage_path = Path(storage_path)
 
         self.storage_path.parent.mkdir(
@@ -45,11 +59,11 @@ class AuditLogger:
         self._load_events()
 
     def _create_hash(self, event_data):
-        # Do not include the event_hash itself in its calculation.
         data = dict(event_data)
-        data.pop("event_hash", None)
 
-        # Convert the data into a consistent JSON representation.
+        data.pop("event_hash", None)
+        data.pop("hmac", None)
+
         canonical_data = json.dumps(
             data,
             sort_keys=True,
@@ -59,6 +73,7 @@ class AuditLogger:
         return sha256(canonical_data.encode("utf-8")).hexdigest()
 
     def _load_events(self):
+
         if not self.storage_path.exists():
             return
 
@@ -78,11 +93,9 @@ class AuditLogger:
 
                     event = AuditEvent(**data)
 
-                    # Check the connection to the previous event.
                     if event.previous_hash != expected_previous_hash:
                         raise ValueError("Previous hash mismatch.")
 
-                    # Recalculate the current event hash.
                     event_data = asdict(event)
                     event_data["status"] = event.status.value
 
@@ -90,6 +103,13 @@ class AuditLogger:
 
                     if calculated_hash != event.event_hash:
                         raise ValueError("Event hash mismatch.")
+
+                    if not verify_hmac(
+                        event_data,
+                        self.secret_key,
+                        event.hmac
+                    ):
+                        raise ValueError("HMAC verification failed.")
 
                     self._events.append(event)
 
@@ -129,17 +149,25 @@ class AuditLogger:
             "previous_hash": previous_hash
         }
 
+        # First calculate the ordinary hash.
         event_hash = self._create_hash(event_data)
+        event_data["event_hash"] = event_hash
+
+        # Then authenticate the event using HMAC.
+        event_signature = create_hmac(
+            event_data,
+            self.secret_key
+        )
+
+        event_data["hmac"] = event_signature
 
         event = AuditEvent(
             **{
                 **event_data,
-                "status": status,
-                "event_hash": event_hash
+                "status": status
             }
         )
 
-        # Save the event to disk.
         saved_data = asdict(event)
         saved_data["status"] = event.status.value
 

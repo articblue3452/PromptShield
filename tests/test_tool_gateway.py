@@ -17,6 +17,9 @@ from PromptShield.monitoring.audit_logger import (
     AuditLogger,
     AuditStatus
 )
+
+TEST_SECRET_KEY = b"promptshield-test-secret-key-32-bytes!"
+
 def validate_filename(filename):
     if not isinstance(filename, str):
         return False
@@ -40,7 +43,10 @@ class TestSecureToolGateway(unittest.TestCase):
         self.capability_engine = CapabilityPolicyEngine()
         self.registry = ProvenanceRegistry()
 
+        self.secret_key = TEST_SECRET_KEY
+
         self.audit_logger = AuditLogger(
+            secret_key=self.secret_key,
             storage_path=Path(self.temp_dir.name) / "test_audit.jsonl"
         )
 
@@ -50,8 +56,6 @@ class TestSecureToolGateway(unittest.TestCase):
             self.registry,
             self.audit_logger
         )
-
-        # Keep the rest of your existing setUp() code here.
 
         self.record = self.registry.register(
             content="Please perform the requested operation.",

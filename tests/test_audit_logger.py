@@ -3,21 +3,24 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+
 from PromptShield.monitoring.audit_logger import (
     AuditLogger,
     AuditStatus
 )
-
+TEST_SECRET_KEY = b"promptshield-test-secret-key-32-bytes!"
 
 class TestAuditLogger(unittest.TestCase):
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
 
+        self.secret_key = TEST_SECRET_KEY
+
         self.logger = AuditLogger(
+            secret_key=self.secret_key,
             storage_path=Path(self.temp_dir.name) / "test_audit.jsonl"
         )
-
     def tearDown(self):
         self.temp_dir.cleanup()
 
@@ -177,7 +180,10 @@ class TestAuditLogger(unittest.TestCase):
         # 3. Simulate a restart by creating a new logger.
         del self.logger
 
-        new_logger = AuditLogger(storage_path=storage_path)
+        new_logger = AuditLogger(
+            secret_key=self.secret_key,
+            storage_path=storage_path
+        )
 
         # 4. Verify that the previous event was recovered.
         events = new_logger.get_events()
